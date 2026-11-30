@@ -23,12 +23,10 @@
 // actually have a meaningful date field; and a checkbox-style multi-select
 // over the results.
 //
-// Export and Delete both follow the same rule: if any rows are selected,
-// the action applies to exactly those rows. If none are selected, it
-// applies to every row in that table -- not just what the current
-// search/filter happens to be showing. This is a deliberate, explicit
-// default (confirmed with an exact count before anything happens), not an
-// accident of "select all visible".
+// Export and Delete both follow the same rule: if any rows are ticked, the
+// action applies to exactly those rows. If none are ticked, it applies to
+// every row currently showing -- i.e. after the search, beneficiary and date
+// filters -- and is confirmed with an exact count before anything happens.
 //
 // All the data this screen searches is already loaded client-side (the
 // whole `db` from data/store.js), so filtering itself needs no network
@@ -36,13 +34,13 @@
 // existing generic DELETE /api/:table/:id, one call per row) touch the
 // network.
 import React, { useMemo, useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, Alert, ActivityIndicator, FlatList } from 'react-native';
+import { ScrollView, View, Text, TouchableOpacity, Alert, ActivityIndicator, FlatList, Modal } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
 import { useData } from '../../data/store';
 import { apiGet } from '../../data/api';
-import { Screen, Card, Chip, Field, DateField, PrimaryButton, SecondaryButton } from '../../components/UI';
+import { Screen, Card, Chip, Field, Select, DateField, PrimaryButton, SecondaryButton } from '../../components/UI';
 import { colors, spacing } from '../../theme';
 
 // ---- Small shared label resolvers (FK id -> readable text) -----------------
@@ -414,6 +412,170 @@ const TABLE_CONFIGS = [
   },
 ];
 
+// ---- Table columns ----------------------------------------------------------
+// Each tab is shown as a table: one row per record, one column per entry
+// below (label, width in px, and how to get the cell text). The table scrolls
+// sideways when its columns are wider than the screen. Tapping a row opens the
+// full record (every field, plus a DSR's / audit's lines) in a pop-up.
+const t = (v) => (v === null || v === undefined || v === '' ? '--' : String(v));
+const d10 = (v) => (v ? String(v).slice(0, 10) : '--');
+const activeText = (r) => (r.active === false ? 'Inactive' : 'Active');
+
+const COLUMNS = {
+  geo: [
+    { label: 'School', w: 170, get: (r) => t(r.school) },
+    { label: 'Label', w: 140, get: (r) => t(r.label) },
+    { label: 'Radius (m)', w: 80, get: (r) => t(r.radiusMeters) },
+    { label: 'Lat', w: 90, get: (r) => t(r.lat) },
+    { label: 'Lng', w: 90, get: (r) => t(r.lng) },
+  ],
+  beneficiaries: [
+    { label: 'School', w: 190, get: (r) => t(r.school) },
+    { label: 'Class', w: 70, get: (r) => t(r.class) },
+    { label: 'Section', w: 70, get: (r) => t(r.section) },
+    { label: 'Geo', w: 170, get: (r, db) => geoLabel(db, r.geoId) },
+  ],
+  resources: [
+    { label: 'Name', w: 150, get: (r) => t(r.name) },
+    { label: 'Role', w: 100, get: (r) => t(r.role) },
+    { label: 'Type', w: 90, get: (r) => t(r.type) },
+    { label: 'Phone', w: 110, get: (r) => t(r.phone) },
+    { label: 'Email', w: 190, get: (r) => t(r.email) },
+    { label: 'Contract start', w: 100, get: (r) => d10(r.contractStart) },
+    { label: 'Status', w: 70, get: (r) => activeText(r) },
+  ],
+  allocations: [
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Resource 1', w: 130, get: (r, db) => resourceName(db, r.resource1Id) },
+    { label: 'Resource 2', w: 130, get: (r, db) => (r.resource2Id ? resourceName(db, r.resource2Id) : '--') },
+    { label: 'From', w: 95, get: (r) => d10(r.fromDate) },
+    { label: 'Status', w: 70, get: (r) => activeText(r) },
+  ],
+  uploads: [
+    { label: 'Date', w: 95, get: (r) => d10(r.date) },
+    { label: 'File', w: 180, get: (r) => t(r.fileName) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.facilitatorId) },
+    { label: 'Material', w: 160, get: (r, db) => (r.materialId ? materialLabel(db, r.materialId) : '--') },
+  ],
+  content: [
+    { label: 'Date', w: 95, get: (r) => d10(r.date) },
+    { label: 'File / title', w: 180, get: (r) => t(r.fileName || r.title || r.id) },
+    { label: 'Type', w: 80, get: (r) => t(r.fileType) },
+    { label: 'Activity', w: 130, get: (r) => t(r.activity) },
+    { label: 'Material', w: 160, get: (r, db) => (r.materialId ? materialLabel(db, r.materialId) : '--') },
+    { label: 'Uploaded by', w: 130, get: (r, db) => resourceName(db, r.uploadedBy) },
+  ],
+  studentMaster: [
+    { label: 'ID', w: 80, get: (r) => t(r.id) },
+    { label: 'Name', w: 160, get: (r) => t(r.name) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Parent', w: 130, get: (r) => t(r.parentName) },
+    { label: 'Contact', w: 110, get: (r) => t(r.parentContact) },
+    { label: 'Joined', w: 95, get: (r) => d10(r.joinedDate) },
+  ],
+  materialMaster: [
+    { label: 'ID', w: 80, get: (r) => t(r.id) },
+    { label: 'Category', w: 130, get: (r) => t(r.category) },
+    { label: 'Name', w: 180, get: (r) => t(r.name) },
+    { label: 'Type', w: 100, get: (r) => t(r.type) },
+    { label: 'Activities', w: 200, get: (r) => ((r.activities || []).length ? r.activities.join(', ') : '--') },
+  ],
+  bookMaster: [
+    { label: 'ID', w: 80, get: (r) => t(r.id) },
+    { label: 'Title', w: 210, get: (r) => t(r.title) },
+    { label: 'Language', w: 90, get: (r) => t(r.language) },
+    { label: 'Classification', w: 130, get: (r) => t(r.classification) },
+    { label: 'Author', w: 140, get: (r) => t(r.author) },
+  ],
+  auditCategories: [
+    { label: 'No.', w: 60, get: (r) => t(r.id) },
+    { label: 'Description', w: 330, get: (r) => t(r.description) },
+    { label: 'Status', w: 70, get: (r) => activeText(r) },
+  ],
+  attendance: [
+    { label: 'Date', w: 95, get: (r) => d10(r.date) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.facilitatorId) },
+    { label: 'In', w: 60, get: (r) => t(r.timeIn) },
+    { label: 'Out', w: 60, get: (r) => t(r.timeOut) },
+    { label: 'Override reason', w: 170, get: (r) => t(r.overrideReason) },
+  ],
+  stockUpdate: [
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Material', w: 190, get: (r, db) => materialLabel(db, r.materialId) },
+    { label: 'Qty', w: 50, get: (r) => t(r.qty) },
+    { label: 'Status', w: 90, get: (r) => t(r.status) },
+    { label: 'Updated', w: 95, get: (r) => d10(r.lastUpdatedAt) },
+    { label: 'By', w: 120, get: (r, db) => resourceName(db, r.lastUpdatedBy) },
+  ],
+  bookUpdate: [
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Book', w: 190, get: (r, db) => bookLabel(db, r.bookId) },
+    { label: 'Qty', w: 50, get: (r) => t(r.qty) },
+    { label: 'Status', w: 90, get: (r) => t(r.status) },
+    { label: 'Updated', w: 95, get: (r) => d10(r.lastUpdatedAt) },
+    { label: 'By', w: 120, get: (r, db) => resourceName(db, r.lastUpdatedBy) },
+  ],
+  dsr: [
+    { label: 'Date', w: 95, get: (r) => d10(r.dsrDate) },
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.resourceId) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Status', w: 90, get: (r) => t(r.status) },
+    { label: 'Overall', w: 70, get: (r) => t(r.overallRag) },
+    { label: 'Lines', w: 55, get: (r, db) => String(dsrLines(db, r.id).length) },
+  ],
+  audits: [
+    { label: 'Date', w: 95, get: (r) => d10(r.auditDate) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Visit', w: 50, get: (r) => t(r.visitNumber) },
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.facilitator1Id) },
+    { label: 'Auditor', w: 130, get: (r, db) => (r.auditorId ? resourceName(db, r.auditorId) : '--') },
+    { label: 'Status', w: 90, get: (r) => t(r.status) },
+    { label: 'Lines', w: 55, get: (r, db) => String(auditLines(db, r.id).length) },
+  ],
+  dsrOverrides: [
+    { label: 'DSR date', w: 95, get: (r) => d10(r.dsrDate) },
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.resourceId) },
+    { label: 'Beneficiary', w: 190, get: (r, db) => beneficiaryLabel(db, r.beneficiaryId) },
+    { label: 'Reason', w: 190, get: (r) => t(r.reason) },
+    { label: 'Status', w: 70, get: (r) => activeText(r) },
+    { label: 'Granted by', w: 120, get: (r, db) => (r.grantedBy ? resourceName(db, r.grantedBy) : '--') },
+  ],
+  leaveRequests: [
+    { label: 'Facilitator', w: 130, get: (r, db) => resourceName(db, r.resourceId) },
+    { label: 'Type', w: 80, get: (r) => t(r.requestType) },
+    {
+      label: 'When',
+      w: 210,
+      get: (r) =>
+        r.requestType === 'Leave'
+          ? `${d10(r.leaveFrom)} to ${d10(r.leaveTo)}`
+          : `${d10(r.permissionDate)} ${r.permissionFrom || ''}-${r.permissionTo || ''}`,
+    },
+    { label: 'Status', w: 90, get: (r) => t(r.status) },
+    { label: 'Reason', w: 200, get: (r) => t(r.reason) },
+  ],
+};
+
+const CHECK_W = 40; // width of the tick-box column
+
+// Tabs that can be narrowed to one beneficiary, and how to read the
+// beneficiary off a row. Tabs not listed here have no beneficiary, so they
+// don't show the Beneficiary filter.
+const BENEFICIARY_OF = {
+  beneficiaries: (r) => r.id,
+  attendance: (r) => r.beneficiaryId,
+  uploads: (r) => r.beneficiaryId,
+  allocations: (r) => r.beneficiaryId,
+  studentMaster: (r) => r.beneficiaryId,
+  stockUpdate: (r) => r.beneficiaryId,
+  bookUpdate: (r) => r.beneficiaryId,
+  dsr: (r) => r.beneficiaryId,
+  audits: (r) => r.beneficiaryId,
+  dsrOverrides: (r) => r.beneficiaryId,
+};
+
 export default function SearchScreen() {
   const { db, deleteRecord, refresh } = useData();
   const [activeKey, setActiveKey] = useState(GROUPS[0].tables[0]);
@@ -425,7 +587,8 @@ export default function SearchScreen() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [expandedId, setExpandedId] = useState(null);
+  const [benFilter, setBenFilter] = useState(''); // beneficiary id, '' = all (kept when you switch tabs)
+  const [detailItem, setDetailItem] = useState(null); // the row whose full record is open in the pop-up
   const [busy, setBusy] = useState(false);
 
   const config = TABLE_CONFIGS.find((c) => c.key === activeKey);
@@ -444,10 +607,17 @@ export default function SearchScreen() {
     setFromDate('');
     setToDate('');
     setSelectedIds(new Set());
-    setExpandedId(null);
+    setDetailItem(null);
   }
 
   const allRows = db[config.dbKey] || [];
+  const benOf = BENEFICIARY_OF[config.key]; // undefined on tabs with no beneficiary
+
+  const benOptions = useMemo(() => {
+    const list = (db.beneficiaries || []).map((b) => ({ value: b.id, label: beneficiaryLabel(db, b.id) }));
+    list.sort((a, b) => a.label.trim().toLowerCase().localeCompare(b.label.trim().toLowerCase()));
+    return [{ value: '', label: 'All beneficiaries' }, ...list];
+  }, [db.beneficiaries]);
 
   const filtered = useMemo(() => {
     let rows = allRows;
@@ -460,6 +630,9 @@ export default function SearchScreen() {
         return true;
       });
     }
+    if (benOf && benFilter) {
+      rows = rows.filter((r) => benOf(r) === benFilter);
+    }
     const q = query.trim().toLowerCase();
     if (q) {
       rows = rows.filter((r) => config.searchText(r, db).toLowerCase().includes(q));
@@ -470,7 +643,7 @@ export default function SearchScreen() {
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allRows, query, fromDate, toDate, config]);
+  }, [allRows, query, fromDate, toDate, config, benFilter]);
 
   function toggleSelect(id) {
     setSelectedIds((prev) => {
@@ -577,8 +750,10 @@ export default function SearchScreen() {
   }
 
   function handleDeletePress() {
-    const candidateIds = selectedIds.size > 0 ? [...selectedIds] : allRows.map((r) => r.id);
-    if (candidateIds.length === 0) return Alert.alert('Nothing to delete', `${config.label} has no records.`);
+    // With nothing ticked, "all" means every row currently showing (after the
+    // search / beneficiary / date filters), not the whole table.
+    const candidateIds = selectedIds.size > 0 ? [...selectedIds] : filtered.map((r) => r.id);
+    if (candidateIds.length === 0) return Alert.alert('Nothing to delete', `No records are showing in ${config.label}.`);
 
     const { deletable, blocked, blockedCounts } = splitByDependents(candidateIds);
     const usingSelection = selectedIds.size > 0;
@@ -587,7 +762,7 @@ export default function SearchScreen() {
       const breakdown = blockedCounts.map((c) => `${c.count} ${c.label}`).join(', ');
       const header = usingSelection
         ? `${blocked.length} of your ${candidateIds.length} selected record(s)`
-        : `${blocked.length} of the ${candidateIds.length} record(s) in ${config.label}`;
+        : `${blocked.length} of the ${candidateIds.length} record(s) showing in ${config.label}`;
       const message =
         `${header} can't be deleted -- they still have linked records: ${breakdown}. ` +
         `Delete those linked records first (from their own tab here in Search), then come back and delete ${usingSelection ? 'these' : 'the rest'}.` +
@@ -617,18 +792,22 @@ export default function SearchScreen() {
       );
     } else {
       Alert.alert(
-        'Delete ALL records',
-        `No records are selected, so this deletes every record in ${config.label} -- all ${deletable.length} of them, not just what your current search/filter is showing. This cannot be undone.`,
+        'Delete all shown records',
+        `No records are ticked, so this deletes all ${deletable.length} record(s) currently showing in ${config.label} (with your search / filters applied). This cannot be undone.`,
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: `Delete all ${deletable.length}`, style: 'destructive', onPress: () => doDelete(deletable) },
+          { text: `Delete ${deletable.length}`, style: 'destructive', onPress: () => doDelete(deletable) },
         ]
       );
     }
   }
 
   async function handleExportPress() {
-    const ids = selectedIds.size > 0 ? [...selectedIds] : null;
+    // Ticked rows if any; otherwise every row currently showing. When nothing is
+    // filtered out, that is the whole table, so no id list is needed.
+    const filteredOut = filtered.length !== allRows.length;
+    const ids = selectedIds.size > 0 ? [...selectedIds] : filteredOut ? filtered.map((r) => r.id) : null;
+    if (ids && ids.length === 0) return Alert.alert('Nothing to export', `No records are showing in ${config.label}.`);
     setBusy(true);
     try {
       const path = ids
@@ -650,6 +829,49 @@ export default function SearchScreen() {
     } finally {
       setBusy(false);
     }
+  }
+
+  const cols = COLUMNS[config.key] || [];
+  const tableWidth = CHECK_W + cols.reduce((n, c) => n + c.w, 0);
+
+  // Every field of one record, plus (for a DSR / audit) its lines.
+  function renderDetails(item) {
+    return (
+      <View>
+        {Object.entries(item)
+          .filter(([k]) => !HIDDEN_DETAIL_FIELDS.has(k))
+          .map(([k, v]) => (
+            <Text key={k} style={{ color: colors.text, fontSize: 12, marginBottom: 3 }}>
+              <Text style={{ color: colors.textMuted }}>{friendlyKey(k)}: </Text>
+              {renderDetailValue(k, v, db)}
+            </Text>
+          ))}
+
+        {config.lines && (() => {
+          const rows = config.lines.rows(item, db);
+          const open = linesOpen[item.id] ?? config.lines.defaultOpen;
+          return (
+            <View style={{ marginTop: spacing.sm }}>
+              <TouchableOpacity
+                onPress={() => setLinesOpen((prev) => ({ ...prev, [item.id]: !open }))}
+                style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6 }}
+              >
+                <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={colors.primary} />
+                <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12, marginLeft: 4 }}>
+                  {config.lines.label} ({rows.length})
+                </Text>
+              </TouchableOpacity>
+              {open &&
+                (rows.length === 0 ? (
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>None recorded.</Text>
+                ) : (
+                  rows.map((l) => config.lines.render(l, db))
+                ))}
+            </View>
+          );
+        })()}
+      </View>
+    );
   }
 
   return (
@@ -713,7 +935,18 @@ export default function SearchScreen() {
         })}
       </View>
 
-      <Field label="Search" value={query} onChangeText={setQuery} placeholder={`Search ${config.label}...`} />
+      {benOf ? (
+        <View style={{ flexDirection: 'row', gap: spacing.md }}>
+          <View style={{ flex: 1.1 }}>
+            <Field label="Search" value={query} onChangeText={setQuery} placeholder={`Search ${config.label}...`} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Select label="Beneficiary" value={benFilter} onSelect={setBenFilter} options={benOptions} />
+          </View>
+        </View>
+      ) : (
+        <Field label="Search" value={query} onChangeText={setQuery} placeholder={`Search ${config.label}...`} />
+      )}
 
       {(config.dateField || config.dateOf) && (
         <View style={{ flexDirection: 'row', gap: spacing.md }}>
@@ -737,99 +970,95 @@ export default function SearchScreen() {
         </TouchableOpacity>
       </View>
 
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: spacing.md }}
-        ListEmptyComponent={<Text style={{ color: colors.textMuted, padding: spacing.md }}>No matching records.</Text>}
-        renderItem={({ item }) => {
-          const selected = selectedIds.has(item.id);
-          const expanded = expandedId === item.id;
-          return (
-            <Card style={{ paddingVertical: spacing.sm }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                <TouchableOpacity onPress={() => toggleSelect(item.id)} style={{ padding: 4, marginRight: spacing.sm }}>
-                  <View
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: 5,
-                      borderWidth: 2,
-                      borderColor: selected ? colors.primary : colors.border,
-                      backgroundColor: selected ? colors.primary : 'transparent',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {selected && <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>{'\u2713'}</Text>}
+      {/* The table: a header row plus one row per record. Scrolls sideways when the columns are wider than the screen. */}
+      <View style={{ flex: 1 }}>
+        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator style={{ flex: 1 }}>
+          <View style={{ width: tableWidth }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.chipBg, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border }}>
+              <View style={{ width: CHECK_W }} />
+              {cols.map((c) => (
+                <Text key={c.label} numberOfLines={1} style={{ width: c.w, paddingHorizontal: 6, paddingVertical: 8, fontSize: 12, fontWeight: '800', color: colors.text }}>
+                  {c.label}
+                </Text>
+              ))}
+            </View>
+            <FlatList
+              data={filtered}
+              keyExtractor={(item) => item.id}
+              style={{ flex: 1 }}
+              nestedScrollEnabled
+              initialNumToRender={20}
+              contentContainerStyle={{ paddingBottom: spacing.md }}
+              ListEmptyComponent={<Text style={{ color: colors.textMuted, padding: spacing.md, width: 300 }}>No matching records.</Text>}
+              renderItem={({ item, index }) => {
+                const selected = selectedIds.has(item.id);
+                return (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: selected ? '#FBE9DC' : index % 2 ? colors.chipBg + '66' : colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                    <TouchableOpacity onPress={() => toggleSelect(item.id)} style={{ width: CHECK_W, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 }}>
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: 5,
+                          borderWidth: 2,
+                          borderColor: selected ? colors.primary : colors.border,
+                          backgroundColor: selected ? colors.primary : 'transparent',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {selected && <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>{'\u2713'}</Text>}
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity activeOpacity={0.6} onPress={() => setDetailItem(item)} style={{ flexDirection: 'row' }}>
+                      {cols.map((c) => (
+                        <Text key={c.label} numberOfLines={2} style={{ width: c.w, paddingHorizontal: 6, paddingVertical: 8, fontSize: 12, color: colors.text }}>
+                          {c.get(item, db)}
+                        </Text>
+                      ))}
+                    </TouchableOpacity>
                   </View>
-                </TouchableOpacity>
-                <View style={{ flex: 1 }}>
-                  <TouchableOpacity onPress={() => setExpandedId(expanded ? null : item.id)}>
-                    <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>{config.summary(item, db)}</Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                      {expanded ? 'Hide details \u25be' : 'Show details \u25b8'}
-                    </Text>
-                  </TouchableOpacity>
-                  {expanded && (
-                    <View style={{ marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }}>
-                      {Object.entries(item)
-                        .filter(([k]) => !HIDDEN_DETAIL_FIELDS.has(k))
-                        .map(([k, v]) => (
-                          <Text key={k} style={{ color: colors.text, fontSize: 12, marginBottom: 2 }}>
-                            <Text style={{ color: colors.textMuted }}>{friendlyKey(k)}: </Text>
-                            {renderDetailValue(k, v, db)}
-                          </Text>
-                        ))}
+                );
+              }}
+            />
+          </View>
+        </ScrollView>
+      </View>
 
-                      {config.lines && (() => {
-                        const rows = config.lines.rows(item, db);
-                        const open = linesOpen[item.id] ?? config.lines.defaultOpen;
-                        return (
-                          <View style={{ marginTop: spacing.sm }}>
-                            <TouchableOpacity
-                              onPress={() => setLinesOpen((prev) => ({ ...prev, [item.id]: !open }))}
-                              style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6 }}
-                            >
-                              <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={colors.primary} />
-                              <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12, marginLeft: 4 }}>
-                                {config.lines.label} ({rows.length})
-                              </Text>
-                            </TouchableOpacity>
-                            {open &&
-                              (rows.length === 0 ? (
-                                <Text style={{ color: colors.textMuted, fontSize: 12 }}>None recorded.</Text>
-                              ) : (
-                                rows.map((l) => config.lines.render(l, db))
-                              ))}
-                          </View>
-                        );
-                      })()}
-                    </View>
-                  )}
-                </View>
-              </View>
-            </Card>
-          );
-        }}
-      />
+      {/* Tap a row to see every field of the record (and a DSR's / audit's lines). */}
+      <Modal visible={!!detailItem} animationType="slide" transparent onRequestClose={() => setDetailItem(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' }}>
+          <View style={{ maxHeight: '85%', backgroundColor: colors.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: spacing.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm }}>
+              <Text style={{ flex: 1, color: colors.text, fontWeight: '800', fontSize: 14 }}>{detailItem ? config.summary(detailItem, db) : ''}</Text>
+              <TouchableOpacity onPress={() => setDetailItem(null)} style={{ padding: 6 }}>
+                <Ionicons name="close" size={22} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView>{detailItem ? renderDetails(detailItem) : null}</ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       <View style={{ flexDirection: 'row', gap: spacing.md, paddingTop: spacing.sm }}>
+        {/* Export is the main (filled) button; Delete is an outlined red button so it isn't the eye-catching one. */}
         <View style={{ flex: 1 }}>
-          <SecondaryButton
-            title={busy ? 'Working...' : `Export ${selectedIds.size > 0 ? 'selected' : 'all'}`}
+          <PrimaryButton
+            title={busy ? 'Working...' : `Export ${selectedIds.size > 0 ? 'selected' : 'shown'}`}
             onPress={handleExportPress}
             disabled={busy}
           />
         </View>
         <View style={{ flex: 1 }}>
-          <PrimaryButton
-            title={busy ? 'Working...' : `Delete ${selectedIds.size > 0 ? 'selected' : 'all'}`}
+          <TouchableOpacity
             onPress={handleDeletePress}
             disabled={busy}
-            style={{ backgroundColor: colors.red }}
-          />
+            style={{ borderWidth: 1, borderColor: colors.red, borderRadius: 8, paddingVertical: 12, alignItems: 'center', opacity: busy ? 0.4 : 1 }}
+          >
+            <Text style={{ color: colors.red, fontWeight: '700', fontSize: 14 }}>
+              {busy ? 'Working...' : `Delete ${selectedIds.size > 0 ? 'selected' : 'shown'}`}
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
       {busy && <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.sm }} />}

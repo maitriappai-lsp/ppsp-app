@@ -55,6 +55,13 @@ function NotAssigned() {
   );
 }
 
+// A-Z comparison that ignores capital letters and stray spaces.
+function byText(a, b) {
+  const x = String(a || '').trim().toLowerCase();
+  const y = String(b || '').trim().toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 function failed(title, e) {
   Alert.alert(title, e?.message || 'Please try again.');
 }
@@ -292,6 +299,7 @@ function StockSection({ kind }) {
   const [filter, setFilter] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState({}); // group key (lower-case) -> expanded?
 
   const [itemId, setItemId] = useState('');
   const [qty, setQty] = useState('');
@@ -315,7 +323,7 @@ function StockSection({ kind }) {
     () =>
       db[cfg.dbKey]
         .filter((r) => beneficiary && r.beneficiaryId === beneficiary.id)
-        .sort((a, b) => nameOf(a[cfg.itemField]).localeCompare(nameOf(b[cfg.itemField]))),
+        .sort((a, b) => byText(nameOf(a[cfg.itemField]), nameOf(b[cfg.itemField]))),
     [db[cfg.dbKey], db.materialMaster, db.bookMaster, beneficiary] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
@@ -323,6 +331,28 @@ function StockSection({ kind }) {
     const q = filter.trim().toLowerCase();
     return rows.filter((r) => !q || [nameOf(r[cfg.itemField]), subOf(r[cfg.itemField]), r.status, r.remarks].filter(Boolean).join(' ').toLowerCase().includes(q));
   }, [rows, filter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The list is shown grouped in collapsible bars, like the Masters tabs:
+  // stock by material category, books by language.
+  const searching = !!filter.trim();
+  const groups = useMemo(() => {
+    const groupOf = (r) =>
+      (isStock ? db.materialMaster.find((m) => m.id === r.materialId)?.category : db.bookMaster.find((b) => b.id === r.bookId)?.language) || '';
+    const emptyName = isStock ? '(no category)' : '(no language)';
+    const totals = {};
+    rows.forEach((r) => {
+      const k = groupOf(r).trim().toLowerCase();
+      totals[k] = (totals[k] || 0) + 1;
+    });
+    const map = {};
+    shown.forEach((r) => {
+      const label = groupOf(r).trim();
+      const key = label.toLowerCase();
+      const g = (map[key] = map[key] || { key, name: label || emptyName, items: [], total: totals[key] });
+      g.items.push(r);
+    });
+    return Object.values(map).sort((a, b) => byText(a.name, b.name));
+  }, [shown, rows, db.materialMaster, db.bookMaster, isStock]);
 
   const bookOptions = useMemo(
     () => db.bookMaster.slice().sort((a, b) => (a.title || '').localeCompare(b.title || '')).map((b) => ({ value: b.id, label: bookText(b) })),
@@ -390,6 +420,47 @@ function StockSection({ kind }) {
     ]);
   }
 
+  const rowStyle = { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderTopWidth: 1, borderTopColor: colors.border };
+
+  // One row (or its inline edit form). A plain function, not a component, so
+  // typing in the edit boxes doesn't remount it and drop focus. `grouped` rows
+  // sit inside a group bar, so they're plain rows rather than cards.
+  function renderRow(r, grouped) {
+    const Wrap = grouped ? View : Card;
+    const wrapProps = grouped ? { style: rowStyle } : {};
+    if (editingId === r.id) {
+      return (
+        <Wrap key={r.id} {...wrapProps}>
+          <SectionLabel>Edit {nameOf(r[cfg.itemField])}</SectionLabel>
+          <Field label="Quantity" value={eQty} onChangeText={(v) => setEQty(v.replace(/[^0-9]/g, ''))} keyboardType="number-pad" />
+          <Field label="Status (optional)" value={eStatus} onChangeText={setEStatus} placeholder="e.g. Good, Damaged, Missing" />
+          <Field label="Remarks (optional)" value={eRemarks} onChangeText={setERemarks} multiline />
+          <SaveCancel saving={saving} onSave={saveEdit} onCancel={() => setEditingId(null)} />
+        </Wrap>
+      );
+    }
+    return (
+      <Wrap key={r.id} {...wrapProps}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <View style={{ flex: 1, marginRight: spacing.sm }}>
+            <Text style={{ fontWeight: '700', color: colors.text }}>{nameOf(r[cfg.itemField])}</Text>
+            {!(grouped && isStock) && subOf(r[cfg.itemField]) ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{subOf(r[cfg.itemField])}</Text> : null}
+            <Text style={{ color: colors.text, fontSize: 12 }}>
+              Qty: {r.qty}
+              {r.status ? ` - ${r.status}` : ''}
+            </Text>
+            {r.remarks ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{r.remarks}</Text> : null}
+            {r.lastUpdatedAt ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>Updated {String(r.lastUpdatedAt).slice(0, 10)}</Text> : null}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+            <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => startEdit(r)} />
+            <IconButton name="trash-outline" color={colors.red} label="Remove" onPress={() => remove(r)} />
+          </View>
+        </View>
+      </Wrap>
+    );
+  }
+
   return (
     <View style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -398,8 +469,20 @@ function StockSection({ kind }) {
           <Text style={{ color: colors.textMuted, fontSize: 12 }}>Your assigned beneficiary</Text>
         </Card>
 
-        <ListHeader title={cfg.title} count={rows.length} onAdd={() => setShowAdd(true)} addLabel={`Add ${cfg.itemLabel.toLowerCase()}`} />
-        <Field label="Filter" value={filter} onChangeText={setFilter} placeholder="Search by name, status or remarks..." />
+        <ListHeader title={cfg.title} count={shown.length} onAdd={() => setShowAdd(true)} addLabel={`Add ${cfg.itemLabel.toLowerCase()}`} />
+        <Field label="Filter" value={filter} onChangeText={setFilter} placeholder={isStock ? 'Search by category, name, status or remarks...' : 'Search by language, title, status or remarks...'} />
+
+        {groups.length > 1 && !searching && (
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: spacing.sm }}>
+            <TouchableOpacity onPress={() => setOpen(Object.fromEntries(groups.map((g) => [g.key, true])))}>
+              <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>Expand all</Text>
+            </TouchableOpacity>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>{'   |   '}</Text>
+            <TouchableOpacity onPress={() => setOpen({})}>
+              <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>Collapse all</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <AddModal visible={showAdd} title={`Add ${cfg.itemLabel.toLowerCase()}`} onClose={() => setShowAdd(false)}>
           <SectionLabel>{cfg.itemLabel}</SectionLabel>
@@ -420,36 +503,26 @@ function StockSection({ kind }) {
           </Text>
         )}
 
-        {shown.map((r) =>
-          editingId === r.id ? (
-            <Card key={r.id}>
-              <SectionLabel>Edit {nameOf(r[cfg.itemField])}</SectionLabel>
-              <Field label="Quantity" value={eQty} onChangeText={(v) => setEQty(v.replace(/[^0-9]/g, ''))} keyboardType="number-pad" />
-              <Field label="Status (optional)" value={eStatus} onChangeText={setEStatus} placeholder="e.g. Good, Damaged, Missing" />
-              <Field label="Remarks (optional)" value={eRemarks} onChangeText={setERemarks} multiline />
-              <SaveCancel saving={saving} onSave={saveEdit} onCancel={() => setEditingId(null)} />
-            </Card>
-          ) : (
-            <Card key={r.id}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1, marginRight: spacing.sm }}>
-                  <Text style={{ fontWeight: '700', color: colors.text }}>{nameOf(r[cfg.itemField])}</Text>
-                  {subOf(r[cfg.itemField]) ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{subOf(r[cfg.itemField])}</Text> : null}
-                  <Text style={{ color: colors.text, fontSize: 12 }}>
-                    Qty: {r.qty}
-                    {r.status ? ` - ${r.status}` : ''}
-                  </Text>
-                  {r.remarks ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{r.remarks}</Text> : null}
-                  {r.lastUpdatedAt ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>Updated {String(r.lastUpdatedAt).slice(0, 10)}</Text> : null}
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                  <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => startEdit(r)} />
-                  <IconButton name="trash-outline" color={colors.red} label="Remove" onPress={() => remove(r)} />
-                </View>
-              </View>
-            </Card>
-          )
-        )}
+        {groups.map((g) => {
+              const isOpen = searching || !!open[g.key];
+              const word = isStock ? 'item' : 'book';
+              const countText = searching && g.items.length !== g.total ? `${g.items.length} of ${g.total} ${word}s` : `${g.items.length} ${word}${g.items.length === 1 ? '' : 's'}`;
+              return (
+                <Card key={g.key || 'none'} style={{ padding: 0, overflow: 'hidden' }}>
+                  <TouchableOpacity
+                    onPress={() => (searching ? null : setOpen((prev) => ({ ...prev, [g.key]: !isOpen })))}
+                    style={{ flexDirection: 'row', alignItems: 'center', padding: spacing.md, backgroundColor: colors.chipBg }}
+                  >
+                    <Ionicons name={isOpen ? 'chevron-down' : 'chevron-forward'} size={18} color={colors.primary} />
+                    <View style={{ flex: 1, marginLeft: spacing.sm }}>
+                      <Text style={{ fontWeight: '800', color: colors.text }}>{g.name}</Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>{countText}</Text>
+                    </View>
+                  </TouchableOpacity>
+                  {isOpen && g.items.map((r) => renderRow(r, true))}
+                </Card>
+              );
+          })}
 
         {rows.length > 0 && (
           <SecondaryButton
