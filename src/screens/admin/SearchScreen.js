@@ -39,6 +39,8 @@ import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
 import { useData } from '../../data/store';
+import { useAuth } from '../../context/AuthContext';
+import { canDeleteFrom, isProgrammeAdmin } from '../../utils/roles';
 import { apiGet } from '../../data/api';
 import { Screen, Card, Chip, Field, Select, DateField, PrimaryButton, SecondaryButton } from '../../components/UI';
 import { colors, spacing } from '../../theme';
@@ -578,6 +580,7 @@ const BENEFICIARY_OF = {
 
 export default function SearchScreen() {
   const { db, deleteRecord, refresh } = useData();
+  const { currentUser } = useAuth();
   const [activeKey, setActiveKey] = useState(GROUPS[0].tables[0]);
   // The table last used in each group, so switching Masters <-> Transactions
   // comes back to where you were.
@@ -592,6 +595,13 @@ export default function SearchScreen() {
   const [busy, setBusy] = useState(false);
 
   const config = TABLE_CONFIGS.find((c) => c.key === activeKey);
+
+  // Delete rules: a Programme Admin can delete only rows they have ticked, and only
+  // on tabs whose records they may delete (not Resources, Geo, Beneficiaries,
+  // Allocations, Attendance, DSR or Audits). Everyone else keeps Delete selected / Delete shown.
+  const programmeAdmin = isProgrammeAdmin(currentUser?.role);
+  const canDeleteHere = canDeleteFrom(currentUser?.role, config.dbKey);
+  const showDelete = canDeleteHere && (!programmeAdmin || selectedIds.size > 0);
   const group = GROUPS.find((g) => g.tables.includes(activeKey)) || GROUPS[0];
 
   function switchGroup(groupKey) {
@@ -750,6 +760,9 @@ export default function SearchScreen() {
   }
 
   function handleDeletePress() {
+    // A Programme Admin never gets "Delete all shown": only rows they have ticked
+    // (and the backend refuses deletes on tables a Programme Admin can't delete from).
+    if (programmeAdmin && (selectedIds.size === 0 || !canDeleteHere)) return;
     // With nothing ticked, "all" means every row currently showing (after the
     // search / beneficiary / date filters), not the whole table.
     const candidateIds = selectedIds.size > 0 ? [...selectedIds] : filtered.map((r) => r.id);
@@ -1049,6 +1062,7 @@ export default function SearchScreen() {
             disabled={busy}
           />
         </View>
+        {showDelete && (
         <View style={{ flex: 1 }}>
           <TouchableOpacity
             onPress={handleDeletePress}
@@ -1060,6 +1074,7 @@ export default function SearchScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+        )}
       </View>
       {busy && <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.sm }} />}
     </Screen>

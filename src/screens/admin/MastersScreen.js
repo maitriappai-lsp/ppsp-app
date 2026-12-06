@@ -1,5 +1,6 @@
 // SCREEN 1 (Admin): Masters -- tabbed Resources / Geo / Beneficiaries / Allocations / Students /
-// Materials / Books / Audit Categories.
+// Materials / Books / Audit Categories / System Parameters, plus Update Students /
+// Update Books / Update Stock (the facilitators' own lists, for any beneficiary the admin picks).
 // Full Add/Edit/Delete on each, plus an "Import from Excel" stub (real
 // version parses an .xlsx with exceljs/SheetJS server-side and upserts by
 // code, per Section 6 -- picking a file here just simulates that).
@@ -22,14 +23,17 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Location from 'expo-location';
 import { useData } from '../../data/store';
+import { useAuth } from '../../context/AuthContext';
+import { ROLES, isProgrammeAdmin, canEditTable } from '../../utils/roles';
 import { apiPost } from '../../data/api';
 import { todayLocalYMD } from '../../utils/date';
 import { Screen, Card, Chip, Field, Select, PrimaryButton, SecondaryButton, SectionLabel, DateField } from '../../components/UI';
 import { AddButton, IconButton, ListHeader, AddModal, ImportFromExcel } from '../../components/MasterParts';
 import { MaterialsTab, StudentsTab, BooksTab, AllocationsTab, AuditCategoriesTab } from './PpspMasterTabs';
+import { AdminUpdateTab } from '../facilitator/UpdateScreen';
 import { colors, spacing } from '../../theme';
 
-const TABS = ['Resources', 'Geo', 'Beneficiaries', 'Allocations', 'Students', 'Materials', 'Books', 'Audit Categories', 'System Parameters'];
+const TABS = ['Resources', 'Geo', 'Beneficiaries', 'Allocations', 'Students', 'Materials', 'Books', 'Audit Categories', 'System Parameters', 'Update Students', 'Update Books', 'Update Stock'];
 
 // One small icon tile per master, laid out four to a row so all eight are
 // visible at once -- no sideways scrolling to find a master.
@@ -43,10 +47,18 @@ const TAB_ICONS = {
   Books: 'book-outline',
   'Audit Categories': 'checkmark-done-outline',
   'System Parameters': 'settings-outline',
+  'Update Students': 'people-circle-outline',
+  'Update Books': 'library-outline',
+  'Update Stock': 'albums-outline',
 };
 
 export default function MastersScreen() {
+  const { currentUser } = useAuth();
+  // A Programme Admin has no System Parameters tab.
+  const tabs = isProgrammeAdmin(currentUser?.role) ? TABS.filter((t) => t !== 'System Parameters') : TABS;
   const [tab, setTab] = useState('Resources');
+  // The beneficiary picked on the three Update tabs; kept here so it stays selected when you switch between them.
+  const [updateBeneficiaryId, setUpdateBeneficiaryId] = useState('');
 
   return (
     <Screen>
@@ -54,7 +66,7 @@ export default function MastersScreen() {
         Masters
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -3, marginBottom: spacing.sm }}>
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const on = tab === t;
           return (
             <View key={t} style={{ width: '25%', padding: 3 }}>
@@ -91,13 +103,18 @@ export default function MastersScreen() {
       {tab === 'Materials' && <MaterialsTab />}
       {tab === 'Books' && <BooksTab />}
       {tab === 'Audit Categories' && <AuditCategoriesTab />}
-      {tab === 'System Parameters' && <SystemParametersTab />}
+      {tab === 'System Parameters' && !isProgrammeAdmin(currentUser?.role) && <SystemParametersTab />}
+      {tab === 'Update Students' && <AdminUpdateTab section="students" beneficiaryId={updateBeneficiaryId} onBeneficiaryChange={setUpdateBeneficiaryId} />}
+      {tab === 'Update Books' && <AdminUpdateTab section="books" beneficiaryId={updateBeneficiaryId} onBeneficiaryChange={setUpdateBeneficiaryId} />}
+      {tab === 'Update Stock' && <AdminUpdateTab section="stock" beneficiaryId={updateBeneficiaryId} onBeneficiaryChange={setUpdateBeneficiaryId} />}
     </Screen>
   );
 }
 
 function ResourcesTab() {
   const { db, addRecord, updateRecord, deleteRecord, nextId, refresh } = useData();
+  const { currentUser } = useAuth();
+  const readOnly = !canEditTable(currentUser?.role, 'resources'); // Programme Admin: view only
 
   // Forgotten password: put it back to the default and make them choose a new one.
   function resetPassword(r) {
@@ -254,7 +271,7 @@ function ResourcesTab() {
       <ListHeader
         title="Resources"
         count={db.resources.length}
-        onAdd={() => setShowAdd(true)}
+        onAdd={readOnly ? undefined : () => setShowAdd(true)}
         addLabel="Add resource"
       />
 
@@ -271,7 +288,7 @@ function ResourcesTab() {
         <Select
           value={role}
           onSelect={setRole}
-          options={['Facilitator', 'Audit Facilitator', 'Admin'].map((v) => ({ value: v, label: v }))}
+          options={ROLES.map((v) => ({ value: v, label: v }))}
         />
         <View style={{ flexDirection: 'row', gap: spacing.md }}>
           <View style={{ flex: 1 }}>
@@ -305,7 +322,7 @@ function ResourcesTab() {
             <Select
               value={editRole}
               onSelect={setEditRole}
-              options={['Facilitator', 'Audit Facilitator', 'Admin'].map((v) => ({ value: v, label: v }))}
+              options={ROLES.map((v) => ({ value: v, label: v }))}
             />
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <View style={{ flex: 1 }}>
@@ -341,7 +358,7 @@ function ResourcesTab() {
                   Contract: {r.contractStart || '—'} to {r.contractEnd || 'open-ended'}
                 </Text>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', display: readOnly ? 'none' : 'flex' }}>
                 <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => startEdit(r)} />
                 <IconButton name="key-outline" color={colors.primary} label="Reset password" onPress={() => resetPassword(r)} />
                 <IconButton
@@ -367,17 +384,21 @@ function ResourcesTab() {
         );
       })}
 
-      <ImportFromExcel
-        label="resources"
-        table="resources"
-        columnsHint="Name, Phone, Email, Address, Type, Role, Blood Group, Emergency Contact, Contract Start, Contract End"
-      />
+      {!readOnly && (
+        <ImportFromExcel
+          label="resources"
+          table="resources"
+          columnsHint="Name, Phone, Email, Address, Type, Role, Blood Group, Emergency Contact, Contract Start, Contract End"
+        />
+      )}
     </ScrollView>
   );
 }
 
 function BeneficiariesTab() {
   const { db, addRecord, updateRecord, deleteRecord, nextId, getGeo } = useData();
+  const { currentUser } = useAuth();
+  const readOnly = !canEditTable(currentUser?.role, 'beneficiaries'); // Programme Admin: view only
   const geoOptions = db.geo.map((g) => ({ value: g.id, label: `${g.school}${g.label ? ' - ' + g.label : ''}` }));
 
   const [geoId, setGeoId] = useState(geoOptions[0]?.value || '');
@@ -464,7 +485,7 @@ function BeneficiariesTab() {
       <ListHeader
         title="Beneficiaries"
         count={db.beneficiaries.length}
-        onAdd={() => setShowAdd(true)}
+        onAdd={readOnly ? undefined : () => setShowAdd(true)}
         addLabel="Add beneficiary"
       />
 
@@ -522,7 +543,7 @@ function BeneficiariesTab() {
                   Geofence: {g ? `${g.school}${g.label ? ' - ' + g.label : ''}` : 'not linked'}
                 </Text>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', display: readOnly ? 'none' : 'flex' }}>
                 <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => startEdit(b)} />
                 <IconButton
                   name="trash-outline"
@@ -540,13 +561,15 @@ function BeneficiariesTab() {
           </Card>
         );
       })}
-      <ImportFromExcel label="beneficiaries" table="beneficiaries" columnsHint="School, Class, Section" />
+      {!readOnly && <ImportFromExcel label="beneficiaries" table="beneficiaries" columnsHint="School, Class, Section" />}
     </ScrollView>
   );
 }
 
 function GeoTab() {
   const { db, addRecord, updateRecord, deleteRecord, nextId } = useData();
+  const { currentUser } = useAuth();
+  const readOnly = !canEditTable(currentUser?.role, 'geo'); // Programme Admin: view only
   const [school, setSchool] = useState('');
   const [label, setLabel] = useState('');
   const [lat, setLat] = useState('');
@@ -663,10 +686,14 @@ function GeoTab() {
       <ListHeader
         title="Geofences"
         count={db.geo.length}
-        onAdd={() => {
-          setShowAdd(true);
-          useCurrentLocation();
-        }}
+        onAdd={
+          readOnly
+            ? undefined
+            : () => {
+                setShowAdd(true);
+                useCurrentLocation();
+              }
+        }
         addLabel="Add geofence"
       />
 
@@ -738,7 +765,7 @@ function GeoTab() {
                   {g.lat.toFixed(6)}, {g.lng.toFixed(6)} - {g.radiusMeters}m
                 </Text>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', display: readOnly ? 'none' : 'flex' }}>
                 <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => startEdit(g)} />
                 <IconButton
                   name="trash-outline"
@@ -756,7 +783,7 @@ function GeoTab() {
           </Card>
         )
       )}
-      <ImportFromExcel label="geo" table="geo" columnsHint="School, Label, Latitude, Longitude, Radius Meters" />
+      {!readOnly && <ImportFromExcel label="geo" table="geo" columnsHint="School, Label, Latitude, Longitude, Radius Meters" />}
     </ScrollView>
   );
 }

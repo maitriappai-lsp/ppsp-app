@@ -6,6 +6,7 @@ import LoginScreen from '../screens/LoginScreen';
 import FacilitatorTabs from './FacilitatorTabs';
 import AdminTabs from './AdminTabs';
 import { colors, spacing } from '../theme';
+import { isAdminRole } from '../utils/roles';
 import { todayLocalYMD, nowHHMM } from '../utils/date';
 
 function TopBar() {
@@ -59,7 +60,7 @@ function TopBar() {
         <View>
           <Text style={{ fontWeight: '700', color: colors.text }}>{currentUser?.name}</Text>
           <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '700' }}>
-            {currentUser?.role === 'Admin' ? 'Programme Admin' : currentUser?.role === 'Audit Facilitator' ? 'Audit Facilitator' : 'PPSP Resource'}
+            {currentUser?.role === 'Admin' ? 'Admin' : currentUser?.role === 'Programme Admin' ? 'Programme Admin' : currentUser?.role === 'Audit Facilitator' ? 'Audit Facilitator' : 'PPSP Resource'}
           </Text>
         </View>
       </View>
@@ -89,7 +90,7 @@ export default function RootNavigator() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <TopBar />
       <View style={{ flex: 1 }}>
-        {currentUser.role === 'Admin' ? <AdminTabs /> : <FacilitatorTabs />}
+        {isAdminRole(currentUser.role) ? <AdminTabs /> : <FacilitatorTabs />}
       </View>
     </View>
   );

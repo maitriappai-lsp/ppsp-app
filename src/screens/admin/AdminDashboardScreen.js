@@ -17,6 +17,8 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, Text, View, Alert, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useData } from '../../data/store';
+import { useAuth } from '../../context/AuthContext';
+import { canDeleteFrom } from '../../utils/roles';
 import { Screen, Card, Select, DateField, TimeField, PrimaryButton, SecondaryButton, SectionLabel, RagChip } from '../../components/UI';
 import { AddModal, IconButton } from '../../components/MasterParts';
 import { DsrSummary } from '../facilitator/DsrScreen';
@@ -47,6 +49,8 @@ function Stat({ value, label, sub, onPress }) {
 
 export default function AdminDashboardScreen() {
   const { db, addRecord, updateRecord, deleteRecord, nextId, refresh } = useData();
+  const { currentUser } = useAuth();
+  const role = currentUser?.role; // a Programme Admin can't delete attendance, DSRs or audits
   const today = todayLocalYMD();
 
   const [tab, setTab] = useState('Overview');
@@ -359,7 +363,9 @@ export default function AdminDashboardScreen() {
                     <Text style={{ color: colors.textMuted, fontSize: 12 }}>{a.geoVerified ? 'Geofence verified' : 'Not geofence-verified'}{a.overridden ? ' - corrected by admin' : ''}</Text>
                   </View>
                   <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => openAttendance(a)} />
-                  <IconButton name="trash-outline" color={colors.red} label="Delete" onPress={() => confirmDelete('Delete attendance', `Remove ${resName(a.facilitatorId)}'s attendance on ${a.date}?`, () => deleteRecord('attendance', a.id))} />
+                  {canDeleteFrom(role, 'attendance') && (
+                    <IconButton name="trash-outline" color={colors.red} label="Delete" onPress={() => confirmDelete('Delete attendance', `Remove ${resName(a.facilitatorId)}'s attendance on ${a.date}?`, () => deleteRecord('attendance', a.id))} />
+                  )}
                 </View>
               </Card>
             ))}
@@ -385,12 +391,14 @@ export default function AdminDashboardScreen() {
                       {d.overallRag ? <RagChip rag={d.overallRag} /> : null}
                     </TouchableOpacity>
                     <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => setEditor({ type: 'dsr', id: d.id })} />
-                    <IconButton
-                      name="trash-outline"
-                      color={colors.red}
-                      label="Delete"
-                      onPress={() => confirmDelete('Delete DSR', `Remove ${resName(d.resourceId)}'s DSR for ${d.dsrDate}, with its materials and students?`, async () => { await deleteRecord('dsr', d.id); await refresh(); })}
-                    />
+                    {canDeleteFrom(role, 'dsr') && (
+                      <IconButton
+                        name="trash-outline"
+                        color={colors.red}
+                        label="Delete"
+                        onPress={() => confirmDelete('Delete DSR', `Remove ${resName(d.resourceId)}'s DSR for ${d.dsrDate}, with its materials and students?`, async () => { await deleteRecord('dsr', d.id); await refresh(); })}
+                      />
+                    )}
                   </View>
                   {open ? (
                     <View style={{ marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }}>
@@ -450,12 +458,14 @@ export default function AdminDashboardScreen() {
                       <Text style={{ color: colors.textMuted, fontSize: 12 }}>By {resName(a.auditorId)} - {answered} answered</Text>
                     </TouchableOpacity>
                     <IconButton name="create-outline" color={colors.primary} label="Edit" onPress={() => setEditor({ type: 'audit', id: a.id })} />
-                    <IconButton
-                      name="trash-outline"
-                      color={colors.red}
-                      label="Delete"
-                      onPress={() => confirmDelete('Delete audit', `Remove the audit of ${benName(a.beneficiaryId)} (visit ${a.visitNumber}) with all its answers?`, async () => { await deleteRecord('audits', a.id); await refresh(); })}
-                    />
+                    {canDeleteFrom(role, 'audits') && (
+                      <IconButton
+                        name="trash-outline"
+                        color={colors.red}
+                        label="Delete"
+                        onPress={() => confirmDelete('Delete audit', `Remove the audit of ${benName(a.beneficiaryId)} (visit ${a.visitNumber}) with all its answers?`, async () => { await deleteRecord('audits', a.id); await refresh(); })}
+                      />
+                    )}
                   </View>
                 </Card>
               );

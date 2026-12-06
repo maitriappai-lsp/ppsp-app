@@ -15,6 +15,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiGet, apiPost, apiPatch, apiDelete } from './api';
 import { useAuth } from '../context/AuthContext';
+import { sortByFields } from '../utils/sort';
 
 const DataContext = createContext(null);
 
@@ -53,6 +54,29 @@ const EMPTY_DB = {
   systemParameters: null,
 };
 
+// The lists screens show are kept in A-Z order, so every screen and dropdown
+// that reads db.resources, db.beneficiaries, ... lists alphabetically without
+// sorting for itself. Only the lists people browse by name are sorted here; the
+// date-based records (attendance, DSRs, uploads, audits, ...) keep their own
+// order, and the audit checklist keeps its category-number order.
+function sortLists(db) {
+  const benKey = (id) => {
+    const b = (db.beneficiaries || []).find((x) => x.id === id);
+    return b ? `${b.school} ${b.class} ${b.section}` : '';
+  };
+  const resKey = (id) => (db.resources || []).find((x) => x.id === id)?.name || '';
+  return {
+    ...db,
+    resources: sortByFields(db.resources, [(r) => r.name]),
+    beneficiaries: sortByFields(db.beneficiaries, [(b) => b.school, (b) => b.class, (b) => b.section]),
+    geo: sortByFields(db.geo, [(g) => g.school, (g) => g.label]),
+    materialMaster: sortByFields(db.materialMaster, [(m) => m.category, (m) => m.name, (m) => m.type]),
+    studentMaster: sortByFields(db.studentMaster, [(s) => s.name]),
+    bookMaster: sortByFields(db.bookMaster, [(b) => b.title, (b) => b.language]),
+    allocations: sortByFields(db.allocations, [(a) => benKey(a.beneficiaryId), (a) => resKey(a.resource1Id)]),
+  };
+}
+
 function nextId(prefix, list) {
   const n = list.length + 1;
   return `${prefix}-${String(n).padStart(4, '0')}`;
@@ -65,6 +89,8 @@ export function DataProvider({ children }) {
   // empty on logout.
   const { currentUser } = useAuth();
   const [db, setDb] = useState(EMPTY_DB);
+  // What screens read: the same data with the browsable lists in A-Z order.
+  const sortedDb = useMemo(() => sortLists(db), [db]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(null);
   // True while the server can't be reached; the app then shows the copy of
@@ -184,7 +210,7 @@ export function DataProvider({ children }) {
 
   const api = useMemo(
     () => ({
-      db,
+      db: sortedDb,
       loaded,
       error,
       offline,
@@ -281,7 +307,7 @@ export function DataProvider({ children }) {
       getBook: (id) => db.bookMaster.find((b) => b.id === id),
       getStudent: (id) => db.studentMaster.find((s) => s.id === id),
     }),
-    [db, loaded, error, offline]
+    [db, sortedDb, loaded, error, offline]
   );
 
   return <DataContext.Provider value={api}>{children}</DataContext.Provider>;

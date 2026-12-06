@@ -66,7 +66,7 @@ export function ListHeader({ title, count, onAdd, addLabel }) {
       <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>
         {title} ({count})
       </Text>
-      <AddButton onPress={onAdd} label={addLabel} />
+      {onAdd ? <AddButton onPress={onAdd} label={addLabel} /> : null}
     </View>
   );
 }

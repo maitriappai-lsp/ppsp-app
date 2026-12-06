@@ -8,6 +8,7 @@ import { ScrollView, Text, View, Alert, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useData } from '../../data/store';
 import { useAuth } from '../../context/AuthContext';
+import { canDeleteFrom } from '../../utils/roles';
 import { todayLocalYMD } from '../../utils/date';
 import { Card, Chip, Field, Select, PrimaryButton, SecondaryButton, SectionLabel, DateField, TimeField } from '../../components/UI';
 import { IconButton, ListHeader, AddModal, ImportFromExcel } from '../../components/MasterParts';
@@ -1079,12 +1080,14 @@ export function AllocationsTab() {
                   label={isActive ? 'Make inactive' : 'Reactivate'}
                   onPress={() => toggleActive(a)}
                 />
-                <IconButton
-                  name="trash-outline"
-                  color={colors.red}
-                  label="Delete"
-                  onPress={() => confirmDelete('Delete allocation', `Remove this allocation for ${benLabel(ben)}?`, () => deleteRecord('allocations', a.id))}
-                />
+                {canDeleteFrom(currentUser?.role, 'allocations') && (
+                  <IconButton
+                    name="trash-outline"
+                    color={colors.red}
+                    label="Delete"
+                    onPress={() => confirmDelete('Delete allocation', `Remove this allocation for ${benLabel(ben)}?`, () => deleteRecord('allocations', a.id))}
+                  />
+                )}
               </View>
             </View>
           </Card>

@@ -242,7 +242,7 @@ export default function LoginScreen() {
         </Text>
         <Text style={{ color: colors.textMuted, marginBottom: spacing.xl }}>
           Use your registered phone number. New accounts are created by your
-          Programme Admin -- there's no sign-up here.
+          Admin -- there's no sign-up here.
         </Text>
         <Card>
           <Field
@@ -285,7 +285,7 @@ export default function LoginScreen() {
             onPress={() =>
               Alert.alert(
                 'Forgot password',
-                'Password resets are issued by your Programme Admin -- ask them to set a new temporary password for your account.'
+                'Password resets are issued by your Admin -- ask them to set a new temporary password for your account.'
               )
             }
             style={{ marginTop: spacing.md, borderColor: 'transparent' }}

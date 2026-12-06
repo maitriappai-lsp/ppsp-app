@@ -12,6 +12,11 @@
 // The beneficiary is whichever one the facilitator is currently allocated to
 // (Masters > Allocations, set by the Admin). The backend also refuses writes
 // and imports for any other beneficiary, so this isn't only a screen rule.
+//
+// ADMINS use the same three lists from Masters (Update Students / Update Books /
+// Update Stock) through <AdminUpdateTab/> at the bottom of this file: they pick
+// a beneficiary first, then see and edit that beneficiary's list. The backend
+// does not restrict admins to one beneficiary.
 import React, { useMemo, useState } from 'react';
 import { ScrollView, Text, View, Alert, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,10 +42,14 @@ const materialText = (m) => (m ? `${m.name}${m.type ? ' (' + m.type + ')' : ''}`
 const bookText = (b) => (b ? `${b.title}${b.language ? ' (' + b.language + ')' : ''}` : '--');
 
 // The facilitator's current beneficiary, or null if they have no active allocation.
-function useMyBeneficiary() {
+// An admin passes the beneficiary they picked (overrideId) instead.
+function useMyBeneficiary(overrideId) {
   const { currentUser } = useAuth();
   const { db } = useData();
   const me = currentUser?.id;
+  if (overrideId) {
+    return { me, beneficiary: db.beneficiaries.find((b) => b.id === overrideId) || null };
+  }
   const allocation = db.allocations.find((a) => a.active !== false && (a.resource1Id === me || a.resource2Id === me));
   const beneficiary = allocation ? db.beneficiaries.find((b) => b.id === allocation.beneficiaryId) : null;
   return { me, beneficiary };
@@ -83,9 +92,10 @@ function SaveCancel({ saving, onSave, onCancel }) {
 // Students
 // ---------------------------------------------------------------------------
 
-function StudentsSection() {
+function StudentsSection({ beneficiaryId }) {
+  const adminMode = !!beneficiaryId; // an admin viewing a beneficiary they picked
   const { db, addRecord, updateRecord, deleteRecord, nextId } = useData();
-  const { me, beneficiary } = useMyBeneficiary();
+  const { me, beneficiary } = useMyBeneficiary(beneficiaryId);
 
   const [filter, setFilter] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -190,10 +200,12 @@ function StudentsSection() {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Card>
-          <Text style={{ fontWeight: '700', color: colors.text }}>{benLabel(beneficiary)}</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12 }}>Your assigned beneficiary</Text>
-        </Card>
+        {!adminMode && (
+          <Card>
+            <Text style={{ fontWeight: '700', color: colors.text }}>{benLabel(beneficiary)}</Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>Your assigned beneficiary</Text>
+          </Card>
+        )}
 
         <ListHeader title="Students" count={students.length} onAdd={() => setShowAdd(true)} addLabel="Add student" />
         <Field label="Filter" value={filter} onChangeText={setFilter} placeholder="Search by name or parent..." />
@@ -253,7 +265,11 @@ function StudentsSection() {
         <ImportFromExcel
           label="students"
           table="studentMaster"
-          columnsHint="Student Name, Joined Date (optional), Parent Name (optional), Parent Contact (optional), Student ID (optional). Students are added to your own beneficiary"
+          columnsHint={
+            adminMode
+              ? 'Beneficiary ID (or School, Class, Section), Student Name, Joined Date (optional), Parent Name (optional), Parent Contact (optional), Student ID (optional). Each row goes to the beneficiary named in its own columns, not only the one picked above'
+              : 'Student Name, Joined Date (optional), Parent Name (optional), Parent Contact (optional), Student ID (optional). Students are added to your own beneficiary'
+          }
         />
       </ScrollView>
     </View>
@@ -275,6 +291,8 @@ const KINDS = {
     importLabel: 'book stock',
     importHint:
       'Book ID (or Title, and Language if two books share a title), Qty, Status (optional), Remarks (optional). Books are added to your own beneficiary; ones already listed are updated',
+    importHintAdmin:
+      'Beneficiary ID, Book ID (or Title, and Language if two books share a title), Qty, Status (optional), Remarks (optional). Each row goes to the beneficiary named in its Beneficiary ID column, not only the one picked above; ones already listed are updated',
     emptyText: 'No books listed yet. Tap + to add one, or import a sheet below.',
     itemLabel: 'Book',
   },
@@ -286,15 +304,18 @@ const KINDS = {
     importLabel: 'material stock',
     importHint:
       'Material ID (or Material Category, Material Name and Material Type), Qty, Status (optional), Remarks (optional). Stock is added to your own beneficiary; materials already listed are updated',
+    importHintAdmin:
+      'Beneficiary ID, Material ID (or Material Category, Material Name and Material Type), Qty, Status (optional), Remarks (optional). Each row goes to the beneficiary named in its Beneficiary ID column, not only the one picked above; materials already listed are updated',
     emptyText: 'No stock listed yet. Tap + to add a material, or import a sheet below.',
     itemLabel: 'Material',
   },
 };
 
-function StockSection({ kind }) {
+function StockSection({ kind, beneficiaryId }) {
+  const adminMode = !!beneficiaryId; // an admin viewing a beneficiary they picked
   const cfg = KINDS[kind];
   const { db, addRecord, updateRecord, deleteRecord, nextId } = useData();
-  const { me, beneficiary } = useMyBeneficiary();
+  const { me, beneficiary } = useMyBeneficiary(beneficiaryId);
 
   const [filter, setFilter] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -464,10 +485,12 @@ function StockSection({ kind }) {
   return (
     <View style={{ flex: 1 }}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Card>
-          <Text style={{ fontWeight: '700', color: colors.text }}>{benLabel(beneficiary)}</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12 }}>Your assigned beneficiary</Text>
-        </Card>
+        {!adminMode && (
+          <Card>
+            <Text style={{ fontWeight: '700', color: colors.text }}>{benLabel(beneficiary)}</Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>Your assigned beneficiary</Text>
+          </Card>
+        )}
 
         <ListHeader title={cfg.title} count={shown.length} onAdd={() => setShowAdd(true)} addLabel={`Add ${cfg.itemLabel.toLowerCase()}`} />
         <Field label="Filter" value={filter} onChangeText={setFilter} placeholder={isStock ? 'Search by category, name, status or remarks...' : 'Search by language, title, status or remarks...'} />
@@ -532,7 +555,7 @@ function StockSection({ kind }) {
           />
         )}
 
-        <ImportFromExcel label={cfg.importLabel} table={cfg.dbKey} columnsHint={cfg.importHint} />
+        <ImportFromExcel label={cfg.importLabel} table={cfg.dbKey} columnsHint={adminMode ? cfg.importHintAdmin : cfg.importHint} />
       </ScrollView>
     </View>
   );
@@ -577,5 +600,39 @@ export default function UpdateScreen() {
       {section === 'books' && <StockSection kind="books" />}
       {section === 'stock' && <StockSection kind="stock" />}
     </Screen>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// For admins (Masters > Update Students / Update Books / Update Stock): the same
+// list as above, for whichever beneficiary the admin picks. The picked
+// beneficiary is held by the caller so it stays put when switching between the
+// three tabs. section: 'students' | 'books' | 'stock'.
+// ---------------------------------------------------------------------------
+export function AdminUpdateTab({ section, beneficiaryId, onBeneficiaryChange }) {
+  const { db } = useData();
+  const options = useMemo(
+    () =>
+      db.beneficiaries
+        .map((b) => ({ value: b.id, label: benLabel(b) }))
+        .sort((a, b) => a.label.trim().toLowerCase().localeCompare(b.label.trim().toLowerCase())),
+    [db.beneficiaries]
+  );
+  const chosen = beneficiaryId && db.beneficiaries.some((b) => b.id === beneficiaryId) ? beneficiaryId : '';
+  const what = section === 'students' ? 'students' : section === 'books' ? 'book stock' : 'material stock';
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Select label="Beneficiary" value={chosen} onSelect={onBeneficiaryChange} options={options} placeholder="Choose a beneficiary..." />
+      {!chosen ? (
+        <Card>
+          <Text style={{ color: colors.textMuted }}>Choose a beneficiary above to see and update its {what}.</Text>
+        </Card>
+      ) : section === 'students' ? (
+        <StudentsSection key={chosen} beneficiaryId={chosen} />
+      ) : (
+        <StockSection key={`${section}-${chosen}`} kind={section} beneficiaryId={chosen} />
+      )}
+    </View>
   );
 }
