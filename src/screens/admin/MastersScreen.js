@@ -1,4 +1,4 @@
-// SCREEN 1 (Admin): Masters -- tabbed Resources / Geo / Beneficiaries / Allocations / Students /
+// SCREEN 1 (Admin): Masters -- tabbed Resources / Geo / Beneficiaries / Allocations /
 // Materials / Books / Audit Categories / System Parameters, plus Update Students /
 // Update Books / Update Stock (the facilitators' own lists, for any beneficiary the admin picks).
 // Full Add/Edit/Delete on each, plus an "Import from Excel" stub (real
@@ -29,11 +29,11 @@ import { apiPost } from '../../data/api';
 import { todayLocalYMD } from '../../utils/date';
 import { Screen, Card, Chip, Field, Select, PrimaryButton, SecondaryButton, SectionLabel, DateField } from '../../components/UI';
 import { AddButton, IconButton, ListHeader, AddModal, ImportFromExcel } from '../../components/MasterParts';
-import { MaterialsTab, StudentsTab, BooksTab, AllocationsTab, AuditCategoriesTab } from './PpspMasterTabs';
+import { MaterialsTab, BooksTab, AllocationsTab, AuditCategoriesTab } from './PpspMasterTabs';
 import { AdminUpdateTab } from '../facilitator/UpdateScreen';
 import { colors, spacing } from '../../theme';
 
-const TABS = ['Resources', 'Geo', 'Beneficiaries', 'Allocations', 'Students', 'Materials', 'Books', 'Audit Categories', 'System Parameters', 'Update Students', 'Update Books', 'Update Stock'];
+const TABS = ['Resources', 'Geo', 'Beneficiaries', 'Allocations', 'Materials', 'Books', 'Audit Categories', 'System Parameters', 'Update Students', 'Update Books', 'Update Stock'];
 
 // One small icon tile per master, laid out four to a row so all eight are
 // visible at once -- no sideways scrolling to find a master.
@@ -42,7 +42,6 @@ const TAB_ICONS = {
   Geo: 'location-outline',
   Beneficiaries: 'school-outline',
   Allocations: 'swap-horizontal-outline',
-  Students: 'person-outline',
   Materials: 'cube-outline',
   Books: 'book-outline',
   'Audit Categories': 'checkmark-done-outline',
@@ -99,7 +98,6 @@ export default function MastersScreen() {
       {tab === 'Geo' && <GeoTab />}
       {tab === 'Beneficiaries' && <BeneficiariesTab />}
       {tab === 'Allocations' && <AllocationsTab />}
-      {tab === 'Students' && <StudentsTab />}
       {tab === 'Materials' && <MaterialsTab />}
       {tab === 'Books' && <BooksTab />}
       {tab === 'Audit Categories' && <AuditCategoriesTab />}

@@ -160,22 +160,54 @@ export function computeExceptions({ attendance, dsrs, allDsrs, allocations, audi
   };
 }
 
+// ---- "Done" ticks ------------------------------------------------------------------
+// An admin can tick an exception once it has been dealt with. The tick is stored on the
+// server against a key that identifies the exception. The keys include whatever would
+// make it a NEW exception if it changed: a DSR's three ratings, the two audits being
+// compared. So an exception comes back by itself if its DSR's ratings change, or when a
+// newer audit is submitted.
+export const reviewKey = {
+  rag: (d) => `rag|${d.id}|${d.stockRag || ''}-${d.bookRag || ''}-${d.overallRag || ''}`,
+  noDsr: (x) => `noDsr|${x.key}`,
+  late: (x) => `late|${x.key}`,
+  nonAssigned: (x) => `nonAssigned|${x.key}`,
+  audit: (c) => `audit|${c.beneficiaryId}|${c.latest.id}|${c.previous.id}`,
+};
+
+// The same result with the ticked exceptions taken out (`reviewed` is a Set of keys).
+export function withoutReviewed(result, reviewed) {
+  const open = (list, keyOf) => list.filter((x) => !reviewed.has(keyOf(x)));
+  const rag = {};
+  ['stock', 'book', 'overall'].forEach((kind) => {
+    rag[kind] = { Red: open(result.rag[kind].Red, reviewKey.rag), Amber: open(result.rag[kind].Amber, reviewKey.rag) };
+  });
+  return {
+    rag,
+    noDsr: open(result.noDsr, reviewKey.noDsr),
+    lateEarly: open(result.lateEarly, reviewKey.late),
+    nonAssigned: open(result.nonAssigned, reviewKey.nonAssigned),
+    auditChanges: open(result.auditChanges, reviewKey.audit),
+  };
+}
+
 // One row per exception, for a CSV: [Exception, Date, Resource, Beneficiary, Details].
 // `names` = { resource: (id) => name, beneficiary: (id) => label }.
-export function exceptionRows(result, names) {
-  const rows = [['Exception', 'Date', 'Resource', 'Beneficiary', 'Details']];
+// With `reviewed` (a Set of ticked keys) a "Done" column of Yes / No is added.
+export function exceptionRows(result, names, reviewed) {
+  const rows = [reviewed ? ['Exception', 'Date', 'Resource', 'Beneficiary', 'Details', 'Done'] : ['Exception', 'Date', 'Resource', 'Beneficiary', 'Details']];
+  const flag = (key) => (reviewed ? [reviewed.has(key) ? 'Yes' : 'No'] : []);
   const labels = { stock: 'Stock', book: 'Book', overall: 'Overall' };
   ['stock', 'book', 'overall'].forEach((kind) =>
     ['Red', 'Amber'].forEach((rag) =>
-      result.rag[kind][rag].forEach((d) => rows.push([`${labels[kind]} ${rag}`, d.dsrDate, names.resource(d.resourceId), names.beneficiary(d.beneficiaryId), d.remarks || d.stockRemarks || ''])),
+      result.rag[kind][rag].forEach((d) => rows.push([`${labels[kind]} ${rag}`, d.dsrDate, names.resource(d.resourceId), names.beneficiary(d.beneficiaryId), d.remarks || d.stockRemarks || '', ...flag(reviewKey.rag(d))])),
     ),
   );
-  result.noDsr.forEach((x) => rows.push(['Attendance but no DSR', x.date, names.resource(x.resourceId), names.beneficiary(x.beneficiaryId), '']));
+  result.noDsr.forEach((x) => rows.push(['Attendance but no DSR', x.date, names.resource(x.resourceId), names.beneficiary(x.beneficiaryId), '', ...flag(reviewKey.noDsr(x))]));
   result.lateEarly.forEach((x) => {
     const parts = [];
     if (x.lateBy) parts.push(`late by ${x.lateBy} min (expected ${x.expectedIn}, in ${x.actualIn})`);
     if (x.earlyBy) parts.push(`left ${x.earlyBy} min early (expected ${x.expectedOut}, out ${x.actualOut})`);
-    rows.push([x.kind, x.date, names.resource(x.resourceId), names.beneficiary(x.beneficiaryId), parts.join('; ')]);
+    rows.push([x.kind, x.date, names.resource(x.resourceId), names.beneficiary(x.beneficiaryId), parts.join('; '), ...flag(reviewKey.late(x))]);
   });
   result.nonAssigned.forEach((x) =>
     rows.push([
@@ -184,6 +216,7 @@ export function exceptionRows(result, names) {
       names.resource(x.resourceId),
       names.beneficiary(x.loggedBeneficiaryId),
       `assigned: ${x.assignedBeneficiaryIds.map(names.beneficiary).join(', ') || 'none'}`,
+      ...flag(reviewKey.nonAssigned(x)),
     ]),
   );
   result.auditChanges.forEach((c) =>
@@ -194,6 +227,7 @@ export function exceptionRows(result, names) {
         '',
         names.beneficiary(c.beneficiaryId),
         `${ch.categoryNo} ${ch.description}: ${ch.previousRating} -> ${ch.latestRating} (${ch.delta > 0 ? 'improved' : 'declined'}; previous visit ${c.previous.auditDate})`,
+        ...flag(reviewKey.audit(c)),
       ]),
     ),
   );

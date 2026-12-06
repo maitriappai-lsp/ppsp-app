@@ -45,6 +45,7 @@ const EMPTY_DB = {
   dsr: [],
   dsrDetail: [],
   dsrOverrides: [], // admin approvals to file a DSR for a date + beneficiary
+  exceptionReviews: [], // exceptions an admin has ticked as dealt with (Dashboard > Exceptions)
   leaveRequests: [], // leave and permission requests
   dsrDetailStudents: [], // which students were on each DSR line
   audits: [],

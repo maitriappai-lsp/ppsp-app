@@ -25,7 +25,7 @@ import { DsrSummary } from '../facilitator/DsrScreen';
 import { AuditEditor } from '../facilitator/AuditScreen';
 import DsrAdminEditor from './DsrAdminEditor';
 import ExceptionsPanel from './ExceptionsPanel';
-import { computeExceptions, auditChanges, exceptionRows, toMinutes } from '../../utils/exceptions';
+import { computeExceptions, auditChanges, exceptionRows, toMinutes, withoutReviewed } from '../../utils/exceptions';
 import { exportTable, exportReport, exportCsv } from '../../utils/exportTable';
 import { viewFile, downloadFile } from '../../utils/fileActions';
 import { todayLocalYMD } from '../../utils/date';
@@ -112,7 +112,9 @@ export default function AdminDashboardScreen() {
   );
 
   // ---- exceptions ------------------------------------------------------------
-  const exceptions = useMemo(() => {
+  // allExceptions = everything found; exceptions = what is still open (not ticked as done),
+  // which is what the counts, the tab badge and the Overview show.
+  const allExceptions = useMemo(() => {
     // audit comparisons look at ALL audits of a beneficiary (latest vs the one before);
     // the filters then apply to the latest visit
     const changes = auditChanges(db.audits, db.auditDetail, db.auditCategories).filter(
@@ -123,6 +125,9 @@ export default function AdminDashboardScreen() {
     );
     return computeExceptions({ attendance, dsrs, allDsrs: db.dsr, allocations: db.allocations, auditChangeList: changes });
   }, [attendance, dsrs, db.dsr, db.allocations, db.audits, db.auditDetail, db.auditCategories, resourceId, beneficiaryId, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reviewedKeys = useMemo(() => new Set((db.exceptionReviews || []).map((r) => r.exceptionKey)), [db.exceptionReviews]);
+  const exceptions = useMemo(() => withoutReviewed(allExceptions, reviewedKeys), [allExceptions, reviewedKeys]);
 
   const ragTotals = ['stock', 'book', 'overall'].map((k) => ({ red: exceptions.rag[k].Red.length, amber: exceptions.rag[k].Amber.length }));
   const exceptionCount =
@@ -229,7 +234,7 @@ export default function AdminDashboardScreen() {
       } else if (tab === 'Audits') {
         await exportTable('audits', audits.map((a) => a.id));
       } else {
-        await exportCsv(`exceptions-${from}-to-${to}.csv`, exceptionRows(exceptions, { resource: resName, beneficiary: benName }));
+        await exportCsv(`exceptions-${from}-to-${to}.csv`, exceptionRows(allExceptions, { resource: resName, beneficiary: benName }, reviewedKeys));
       }
     } finally {
       setExporting(false);
@@ -474,7 +479,7 @@ export default function AdminDashboardScreen() {
         )}
 
         {/* --------------------------------------------------------- Exceptions */}
-        {tab === 'Exceptions' && <ExceptionsPanel db={db} result={exceptions} />}
+        {tab === 'Exceptions' && <ExceptionsPanel db={db} result={allExceptions} />}
       </ScrollView>
 
       {/* ----------------------------------------------- attendance add / edit */}
