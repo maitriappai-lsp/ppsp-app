@@ -42,7 +42,7 @@ import { ScrollView, Text, View, Alert, ActivityIndicator, TouchableOpacity } fr
 import * as Location from 'expo-location';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../data/store';
-import { findGeofenceMatch } from '../../utils/geofence';
+import { findGeofenceMatch, nearestGeofence } from '../../utils/geofence';
 import { registerGeofences, unregisterGeofences, getDebugLog, clearDebugLog, isGeofencingTaskRegistered } from '../../background/geofenceTask';
 import { Screen, Card, Chip, SectionLabel, Select, PrimaryButton, SecondaryButton } from '../../components/UI';
 import LeaveSection from './LeaveSection';
@@ -64,6 +64,7 @@ function CheckInPanel() {
   const [checking, setChecking] = useState(false);
   const [geoMatch, setGeoMatch] = useState(null); // the matched geo record + distance, or null
   const [checkFailed, setCheckFailed] = useState(false);
+  const [locationInfo, setLocationInfo] = useState(null); // { accuracy, nearest } from the last location check, to explain a failure
   const [candidateBeneficiaries, setCandidateBeneficiaries] = useState([]);
   const [beneficiaryId, setBeneficiaryId] = useState(null);
   const [faceVerified, setFaceVerified] = useState(false);
@@ -266,8 +267,44 @@ function CheckInPanel() {
     outsideSinceRef.current = null;
   }
 
+  // A good position fix. The phone is asked for HIGH accuracy (GPS, not just Wi-Fi / mobile
+  // towers, which can be hundreds of metres out) and listened to for up to ~12 seconds,
+  // keeping the most accurate reading that is not stale; it stops early once a reading is
+  // within 30 m. Falls back to a single high-accuracy request if listening isn't possible.
+  async function getBestPosition() {
+    const MAX_WAIT_MS = 12000;
+    const GOOD_ENOUGH_M = 30;
+    const MAX_AGE_MS = 60000;
+    let best = null;
+    let done = () => {};
+    const finished = new Promise((resolve) => {
+      done = resolve;
+    });
+    const timer = setTimeout(done, MAX_WAIT_MS);
+    let sub = null;
+    try {
+      sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 0 },
+        (pos) => {
+          if (Date.now() - pos.timestamp > MAX_AGE_MS) return; // a stale reading is not trusted
+          const acc = pos.coords.accuracy ?? 9999;
+          if (!best || acc < (best.coords.accuracy ?? 9999)) best = pos;
+          if (acc <= GOOD_ENOUGH_M) done();
+        }
+      );
+      await finished;
+    } catch (e) {
+      // fall through to the single request below
+    } finally {
+      clearTimeout(timer);
+      if (sub) sub.remove();
+    }
+    return best || Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  }
+
   async function checkLocation() {
     resetSession();
+    setLocationInfo(null);
     setChecking(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -276,7 +313,11 @@ function CheckInPanel() {
         setCheckFailed(true);
         return;
       }
-      const pos = await Location.getCurrentPositionAsync({});
+      const pos = await getBestPosition();
+      setLocationInfo({
+        accuracy: pos.coords.accuracy,
+        nearest: nearestGeofence(db.geo, pos.coords.latitude, pos.coords.longitude),
+      });
       const match = findGeofenceMatch(db.geo, pos.coords.latitude, pos.coords.longitude);
       if (!match) {
         setCheckFailed(true);
@@ -486,9 +527,23 @@ function CheckInPanel() {
               </Text>
             )}
             {gpsEnabled && checkFailed && !geoMatch && (
-              <Text style={{ color: colors.red, fontWeight: '700', marginBottom: spacing.sm }}>
-                You're not currently inside any registered geofence. Attendance can't be marked until you are.
-              </Text>
+              <View style={{ marginBottom: spacing.sm }}>
+                <Text style={{ color: colors.red, fontWeight: '700' }}>
+                  You're not currently inside any registered geofence. Attendance can't be marked until you are.
+                </Text>
+                {locationInfo?.nearest ? (
+                  <Text style={{ color: colors.text, fontSize: 12, marginTop: 4 }}>
+                    Nearest: {locationInfo.nearest.school}{locationInfo.nearest.label ? ' - ' + locationInfo.nearest.label : ''}, about{' '}
+                    {Math.round(locationInfo.nearest.distance)} m away (you must be within {locationInfo.nearest.radiusMeters} m).
+                  </Text>
+                ) : null}
+                {locationInfo?.accuracy != null ? (
+                  <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 2 }}>
+                    Your phone's location accuracy right now: about {Math.round(locationInfo.accuracy)} m.
+                    {locationInfo.accuracy > 100 ? ' That is too rough. Turn on high-accuracy location, move near a window or outside, wait a few seconds and check again.' : ''}
+                  </Text>
+                ) : null}
+              </View>
             )}
             {gpsEnabled && (checking ? (
               <ActivityIndicator color={colors.primary} />

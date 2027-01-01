@@ -15,6 +15,17 @@ export function distanceMeters(lat1, lng1, lat2, lng2) {
   return R * c;
 }
 
+// The geo record whose centre is closest to the given coords, with how far away it is
+// (metres) -- used to tell someone why a location check failed. Null if there are none.
+export function nearestGeofence(geoList, lat, lng) {
+  let best = null;
+  for (const g of geoList || []) {
+    const d = distanceMeters(lat, lng, g.lat, g.lng);
+    if (Number.isFinite(d) && (!best || d < best.distance)) best = { ...g, distance: d };
+  }
+  return best;
+}
+
 // Returns the first geo record the given coords fall inside, or null.
 export function findGeofenceMatch(geoList, lat, lng) {
   for (const g of geoList) {
